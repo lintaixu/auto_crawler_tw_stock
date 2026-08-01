@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>台灣股市爬蟲控制台</title>
+<script src="/static/chart.umd.min.js"></script>
+<style>
+  /* ── 色彩系統（深色，經驗證的調色盤）────────────────────── */
+  :root {
+    color-scheme: dark;
+    --page:        #0d0d0d;   /* 頁面底 */
+    --surface:     #1a1a19;   /* 卡片底 */
+    --surface-2:   #232322;   /* 內層區塊 */
+    --ink:         #ffffff;   /* 主要文字 */
+    --ink-2:       #c3c2b7;   /* 次要文字 */
+    --muted:       #898781;   /* 標籤/軸線文字 */
+    --grid:        #2c2c2a;   /* 髮絲格線 */
+    --border:      rgba(255,255,255,0.10);
+    --twse:        #3987e5;   /* 系列 1：上市（固定，顏色跟隨實體） */
+    --tpex:        #d95926;   /* 系列 2：上櫃 */
+    --good:        #0ca30c;
+    --warning:     #fab219;
+    --critical:    #d03b3b;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+    background: var(--page); color: var(--ink);
+    padding: 28px 24px; min-height: 100vh;
+  }
+  .container { max-width: 1180px; margin: 0 auto; }
+
+  /* ── 頁首 ── */
+  .topbar { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; flex-wrap: wrap; }
+  .logo {
+    width: 40px; height: 40px; border-radius: 10px; flex: none;
+    background: linear-gradient(135deg, #1c5cab, #3987e5);
+    display: grid; place-items: center; color: #fff;
+  }
+  .topbar h1 { font-size: 19px; font-weight: 700; letter-spacing: .02em; }
+  .topbar .sub { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+  .topbar .spacer { flex: 1; }
+  .clock { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 5px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
+    border: 1px solid var(--border);
+  }
+  .badge svg { width: 14px; height: 14px; }
+  .badge-idle     { color: var(--ink-2); background: var(--surface); }
+  .badge-running  { color: #7fd67f; background: rgba(12,163,12,.12); border-color: rgba(12,163,12,.35); }
+  .badge-running .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--good); animation: pulse 1.4s infinite; }
+  .badge-stopping { color: var(--warning); background: rgba(250,178,25,.10); border-color: rgba(250,178,25,.35); }
+  @keyframes pulse { 50% { opacity: .35; } }
+
+  /* ── 統計卡列 ── */
+  .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 16px; }
+  @media (max-width: 900px) { .tiles { grid-template-columns: repeat(2, 1fr); } }
+  .tile {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+    padding: 16px 18px;
+  }
+  .tile .k { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .tile .k svg { width: 15px; height: 15px; }
+  .tile .v { font-size: 26px; font-weight: 700; margin-top: 6px; line-height: 1.15; }
+  .tile .v.small { font-size: 17px; }
+  .tile .hint { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .v-good { color: #7fd67f; }
+  .v-bad  { color: #e66767; }
+
+  /* ── 版面 ── */
+  .grid { display: grid; grid-template-columns: 330px 1fr; gap: 16px; align-items: start; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 14px; padding: 20px; margin-bottom: 16px;
+  }
+  .card h2 {
+    font-size: 14px; font-weight: 700; letter-spacing: .03em;
+    margin-bottom: 16px; display: flex; align-items: center; gap: 8px; color: var(--ink);
+  }
+  .card h2 svg { width: 17px; height: 17px; color: var(--muted); }
+
+  /* ── 表單 ── */
+  label.fld { display: block; font-size: 12.5px; color: var(--muted); margin: 12px 0 5px; }
+  input[type="time"], input[type="number"] {
+    width: 100%; padding: 9px 11px; border: 1px solid var(--border); border-radius: 9px;
+    font-size: 14px; background: var(--surface-2); color: var(--ink);
+    font-variant-numeric: tabular-nums;
+  }
+  input:focus { outline: 2px solid rgba(57,135,229,.55); outline-offset: 1px; }
+  .check { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--ink-2); cursor: pointer; }
+  .check input { accent-color: var(--twse); width: 15px; height: 15px; }
+  .check-row { display: flex; gap: 18px; margin-top: 6px; }
+
+  .btn {
+    display: inline-flex; align-items: center; gap: 7px;
+    border: none; border-radius: 9px; padding: 9px 16px;
+    font-size: 13.5px; font-weight: 600; cursor: pointer;
+    background: var(--surface-2); color: var(--ink);
+    border: 1px solid var(--border); transition: filter .15s;
+  }
+  .btn svg { width: 15px; height: 15px; }
+  .btn:hover { filter: brightness(1.25); }
+  .btn:disabled { opacity: .4; cursor: not-allowed; filter: none; }
+  .btn-primary { background: #1c5cab; border-color: #2a78d6; }
+  .btn-danger  { background: rgba(208,59,59,.16); border-color: rgba(208,59,59,.5); color: #e66767; }
+  .btn-row { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+  .next-run { font-size: 12.5px; color: var(--muted); margin-top: 12px; }
+  .next-run b { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+
+  /* ── 進度 ── */
+  .pw { margin-bottom: 20px; }
+  .pw:last-child { margin-bottom: 0; }
+  .pw-head { display: flex; align-items: baseline; gap: 8px; font-size: 13.5px; margin-bottom: 7px; }
+  .series-key { width: 10px; height: 10px; border-radius: 3px; flex: none; align-self: center; }
+  .pw-head .pct { margin-left: auto; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .pw-head .cur { color: var(--muted); font-size: 12.5px; }
+  .pbar { height: 10px; background: var(--surface-2); border-radius: 999px; overflow: hidden; }
+  .pfill { height: 100%; border-radius: 999px; width: 0; transition: width .5s; }
+  .pfill.twse { background: var(--twse); }
+  .pfill.tpex { background: var(--tpex); }
+  .pstats { display: flex; gap: 16px; font-size: 12.5px; color: var(--muted); margin-top: 6px; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+  .pstats .s { display: inline-flex; align-items: center; gap: 4px; }
+  .pstats svg { width: 13px; height: 13px; }
+  .s-ok  { color: #7fd67f; }
+  .s-bad { color: #e66767; }
+
+  .failbox {
+    background: rgba(208,59,59,.08); border: 1px solid rgba(208,59,59,.3);
+    border-radius: 9px; padding: 10px 12px; margin-top: 12px;
+    font-size: 12.5px; color: #e6a3a3; line-height: 1.9; word-break: break-all;
+  }
+  .failbox b { color: #e66767; display: inline-flex; align-items: center; gap: 5px; }
+  .failbox svg { width: 13px; height: 13px; }
+  .failbox code { font-family: ui-monospace, "Cascadia Code", monospace; color: #f0c0c0; }
+
+  /* ── 圖表 ── */
+  .chart-wrap { position: relative; height: 240px; }
+  .chart-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 13px; }
+
+  /* ── 日誌 ── */
+  #logbox {
+    background: #0a0a0a; border: 1px solid var(--border); border-radius: 10px;
+    padding: 12px 14px; font-family: ui-monospace, "Cascadia Code", monospace;
+    font-size: 12px; line-height: 1.65; color: #9fb0a0;
+    max-height: 250px; overflow-y: auto; white-space: pre-wrap; word-break: break-all;
+  }
+
+  /* ── 歷史表 ── */
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 11.5px; letter-spacing: .05em; }
+  td { font-variant-numeric: tabular-nums; }
+  .day-row { cursor: pointer; }
+  .day-row:hover { background: rgba(255,255,255,.03); }
+  .day-detail { display: none; }
+  .day-detail.open { display: table-row; }
+  .day-detail td { background: rgba(255,255,255,.02); }
+  .caret { display: inline-block; transition: transform .2s; color: var(--muted); width: 14px; }
+  .caret svg { width: 13px; height: 13px; }
+  .open-caret { transform: rotate(90deg); }
+  .zero-fail { color: #7fd67f; font-weight: 600; display: inline-flex; align-items: center; gap: 5px; }
+  .has-fail  { color: #e66767; font-weight: 600; display: inline-flex; align-items: center; gap: 5px; }
+  .zero-fail svg, .has-fail svg { width: 14px; height: 14px; }
+  .run-meta { font-size: 12.5px; color: var(--muted); }
+  .run-mkt { margin-top: 6px; font-size: 13px; color: var(--ink-2); }
+  .empty { color: var(--muted); font-size: 13px; padding: 14px 0; }
+
+  .toast {
+    position: fixed; bottom: 22px; right: 22px; background: #f4f4f2; color: #111;
+    padding: 11px 18px; border-radius: 10px; font-size: 13.5px; font-weight: 600;
+    opacity: 0; transition: opacity .3s, transform .3s; transform: translateY(6px);
+    pointer-events: none; z-index: 10; box-shadow: 0 8px 28px rgba(0,0,0,.5);
+  }
+  .toast.show { opacity: 1; transform: none; }
+</style>
+</head>
+<body>
+<!-- Tabler Icons (MIT License, tabler.io/icons) -->
+<svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-activity" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3 8l4 -16l3 8h4"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.325 4.317c.426 -1.756 2.924 -1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543 -.94 3.31 .826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756 .426 1.756 2.924 0 3.35a1.724 1.724 0 0 0 -1.066 2.573c.94 1.543 -.826 3.31 -2.37 2.37a1.724 1.724 0 0 0 -2.572 1.065c-.426 1.756 -2.924 1.756 -3.35 0a1.724 1.724 0 0 0 -2.573 -1.066c-1.543 .94 -3.31 -.826 -2.37 -2.37a1.724 1.724 0 0 0 -1.065 -2.572c-1.756 -.426 -1.756 -2.924 0 -3.35a1.724 1.724 0 0 0 1.066 -2.573c-.94 -1.543 .826 -3.31 2.37 -2.37c1 .608 2.296 .07 2.572 -1.065z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M6 4v16a1 1 0 0 0 1.524 .852l13 -8a1 1 0 0 0 0 -1.704l-13 -8a1 1 0 0 0 -1.524 .852z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="12" width="6" height="8" rx="1"/><rect x="9" y="8" width="6" height="12" rx="1"/><rect x="15" y="4" width="6" height="16" rx="1"/><path d="M4 20h14"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="16" rx="2"/><path d="M16 3v4M8 3v4M4 11h16"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7l5 5l-5 5M12 19h7"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5l10 -10"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4M10.363 3.591l-8.106 13.534a1.914 1.914 0 0 0 1.636 2.871h16.214a1.914 1.914 0 0 0 1.636 -2.87l-8.106 -13.536a1.914 1.914 0 0 0 -3.274 0z"/><path d="M12 16h.01"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6l-6 6"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3l0 7l6 0l-8 11l0 -7l-6 0l8 -11"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></symbol>
+  <symbol id="i-database" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6a8 3 0 0 0 16 0v-6"/><path d="M4 12v6a8 3 0 0 0 16 0v-6"/></symbol>
+</svg>
+
+<div class="container">
+  <div class="topbar">
+    <div class="logo"><svg width="22" height="22"><use href="#i-activity"/></svg></div>
+    <div>
+      <h1>台灣股市爬蟲控制台</h1>
+      <div class="sub">TWSE 上市 · TPEX 上櫃 · 每日自動爬取</div>
+    </div>
+    <div class="spacer"></div>
+    <span class="badge badge-idle" id="status-badge">待命中</span>
+    <span class="clock" id="server-time">--:--:--</span>
+  </div>
+
+  <!-- 爬蟲狀態心情列：假日睡覺 / 平日待機有精神 / 爬取中幹勁十足 -->
+  <div id="mood-banner" style="display:none;align-items:center;gap:14px;background:rgba(57,135,229,.10);border:1px solid rgba(57,135,229,.35);border-radius:12px;padding:10px 16px;margin-bottom:16px;font-size:14px;color:var(--ink-2)">
+    <img id="mood-img" src="/static/idle_face.gif" alt="狀態" style="width:52px;height:52px;flex:none">
+    <span id="mood-text"></span>
+  </div>
+
+  <!-- 統計卡 -->
+  <div class="tiles">
+    <div class="tile">
+      <div class="k"><svg><use href="#i-check"/></svg>本次成功</div>
+      <div class="v v-good" id="tile-ok">0</div>
+      <div class="hint">上市 + 上櫃 合計</div>
+    </div>
+    <div class="tile">
+      <div class="k"><svg><use href="#i-alert"/></svg>本次失敗</div>
+      <div class="v" id="tile-fail">0</div>
+      <div class="hint" id="tile-fail-hint">尚未執行</div>
+    </div>
+    <div class="tile">
+      <div class="k"><svg><use href="#i-clock"/></svg>下次排程</div>
+      <div class="v small" id="tile-next">--</div>
+      <div class="hint" id="tile-next-hint">每日自動執行</div>
+    </div>
+    <div class="tile">
+      <div class="k"><svg><use href="#i-database"/></svg>爬取範圍</div>
+      <div class="v small" id="tile-scope">--</div>
+      <div class="hint" id="tile-limit">--</div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div>
+      <!-- 排程設定 -->
+      <div class="card">
+        <h2><svg><use href="#i-settings"/></svg>排程設定</h2>
+        <label class="check"><input type="checkbox" id="cfg-enabled">啟用每日自動排程</label>
+        <label class="check" style="margin-top:8px"><input type="checkbox" id="cfg-weekdays">只在平日執行（週一至週五）</label>
+        <label class="fld" for="cfg-time">每日執行時間</label>
+        <input type="time" id="cfg-time" value="22:00">
+        <label class="fld">爬取市場</label>
+        <div class="check-row">
+          <label class="check"><input type="checkbox" id="cfg-twse" checked>上市 TWSE</label>
+          <label class="check"><input type="checkbox" id="cfg-tpex" checked>上櫃 TPEX</label>
+        </div>
+        <label class="fld" for="cfg-limit">每市場數量限制（留空 = 全部）</label>
+        <input type="number" id="cfg-limit" min="1" placeholder="全部">
+        <div class="btn-row">
+          <button class="btn btn-primary" id="btn-save"><svg><use href="#i-check"/></svg>儲存設定</button>
+        </div>
+        <div class="next-run">下次排程執行：<b id="next-run">--</b></div>
+      </div>
+
+      <!-- 手動控制 -->
+      <div class="card">
+        <h2><svg><use href="#i-bolt"/></svg>手動控制</h2>
+        <label class="fld" style="margin-top:0">選擇要爬取的市場</label>
+        <div class="check-row">
+          <label class="check"><input type="checkbox" id="run-twse" checked>上市 TWSE</label>
+          <label class="check"><input type="checkbox" id="run-tpex" checked>上櫃 TPEX</label>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-primary" id="btn-run"><svg><use href="#i-play"/></svg>立即執行</button>
+          <button class="btn btn-danger" id="btn-stop" disabled><svg><use href="#i-stop"/></svg>停止</button>
+        </div>
+        <div class="next-run">數量限制沿用上方排程設定（留空 = 全部）</div>
+      </div>
+
+      <!-- 即時日誌 -->
+      <div class="card">
+        <h2><svg><use href="#i-terminal"/></svg>今日即時日誌</h2>
+        <div id="logbox">（尚無日誌）</div>
+      </div>
+    </div>
+
+    <div>
+      <!-- 即時進度 -->
+      <div class="card">
+        <h2><svg><use href="#i-activity"/></svg>爬取進度</h2>
+        <div class="pw">
+          <div class="pw-head">
+            <span class="series-key" style="background:var(--twse)"></span>
+            <b>上市 TWSE</b>
+            <span class="cur" id="twse-current"></span>
+            <span class="pct" id="twse-pct">0%</span>
+          </div>
+          <div class="pbar"><div class="pfill twse" id="twse-fill"></div></div>
+          <div class="pstats">
+            <span>進度 <b id="twse-done">0 / 0</b></span>
+            <span class="s s-ok"><svg><use href="#i-check"/></svg>成功 <span id="twse-ok">0</span></span>
+            <span class="s s-bad"><svg><use href="#i-alert"/></svg>失敗 <span id="twse-fail">0</span></span>
+            <span id="twse-time"></span>
+          </div>
+        </div>
+        <div class="pw">
+          <div class="pw-head">
+            <span class="series-key" style="background:var(--tpex)"></span>
+            <b>上櫃 TPEX</b>
+            <span class="cur" id="tpex-current"></span>
+            <span class="pct" id="tpex-pct">0%</span>
+          </div>
+          <div class="pbar"><div class="pfill tpex" id="tpex-fill"></div></div>
+          <div class="pstats">
+            <span>進度 <b id="tpex-done">0 / 0</b></span>
+            <span class="s s-ok"><svg><use href="#i-check"/></svg>成功 <span id="tpex-ok">0</span></span>
+            <span class="s s-bad"><svg><use href="#i-alert"/></svg>失敗 <span id="tpex-fail">0</span></span>
+            <span id="tpex-time"></span>
+          </div>
+        </div>
+        <div id="live-failed"></div>
+      </div>
+
+      <!-- 30 天缺檔趨勢 -->
+      <div class="card">
+        <h2><svg><use href="#i-chart"/></svg>近 30 天實際缺少檔數<span style="font-weight:400;color:var(--muted);font-size:12px">（以 NAS 已儲存檔案為準）</span></h2>
+        <div class="chart-wrap">
+          <canvas id="trend-chart"></canvas>
+          <div class="chart-empty" id="chart-empty" style="display:none">尚無資料</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 每日儲存狀態 -->
+  <div class="card">
+    <h2><svg><use href="#i-calendar"/></svg>每日資料儲存狀態<span style="font-weight:400;color:var(--muted);font-size:12px">（以 NAS 已儲存檔案為準，點擊日期展開缺少清單）</span>
+      <button class="btn" id="btn-refresh-cov" style="margin-left:auto;padding:6px 13px;font-size:12.5px"><svg><use href="#i-refresh"/></svg>手動更新</button>
+    </h2>
+    <table>
+      <thead>
+        <tr><th style="width:26px"></th><th>日期</th><th>應有檔數</th><th>已儲存</th><th>缺少</th></tr>
+      </thead>
+      <tbody id="history-body">
+        <tr><td colspan="5" class="empty">載入中…</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const ICON = n => '<svg style="width:13px;height:13px;vertical-align:-2px"><use href="#i-' + n + '"/></svg>';
+let historyLoadedAt = 0;
+let wasRunning = false;
+let trendChart = null;
+
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2500);
+}
+
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || data.message || ('HTTP ' + res.status));
+  return data;
+}
+
+/* ───────── 設定 ───────── */
+function fillConfig(cfg) {
+  $('cfg-enabled').checked = cfg.enabled;
+  $('cfg-weekdays').checked = !!cfg.weekdays_only;
+  $('cfg-time').value = cfg.time;
+  $('cfg-twse').checked = cfg.markets.includes('twse');
+  $('cfg-tpex').checked = cfg.markets.includes('tpex');
+  $('cfg-limit').value = cfg.limit ?? '';
+}
+
+$('btn-save').onclick = async () => {
+  const markets = [];
+  if ($('cfg-twse').checked) markets.push('twse');
+  if ($('cfg-tpex').checked) markets.push('tpex');
+  try {
+    const data = await api('/api/config', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        enabled: $('cfg-enabled').checked,
+        weekdays_only: $('cfg-weekdays').checked,
+        time: $('cfg-time').value,
+        markets: markets,
+        limit: $('cfg-limit').value || null,
+      })
+    });
+    $('next-run').textContent = data.next_run || '（排程已停用）';
+    toast('設定已儲存');
+  } catch (e) { toast('儲存失敗：' + e.message); }
+};
+
+$('btn-run').onclick = async () => {
+  const markets = [];
+  if ($('run-twse').checked) markets.push('twse');
+  if ($('run-tpex').checked) markets.push('tpex');
+  if (!markets.length) { toast('請至少勾選一個市場'); return; }
+  const names = {twse: '上市 TWSE', tpex: '上櫃 TPEX'};
+  if (!confirm('確定要立即爬取：' + markets.map(m => names[m]).join('、') + '？完整爬取可能需要數小時。')) return;
+  try {
+    await api('/api/run', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({markets: markets})
+    });
+    toast('已開始執行');
+  } catch (e) { toast('無法執行：' + e.message); }
+};
+
+$('btn-stop').onclick = async () => {
+  if (!confirm('確定要停止目前的爬取？')) return;
+  try {
+    const d = await api('/api/stop', {method: 'POST'});
+    toast(d.message);
+  } catch (e) { toast('無法停止：' + e.message); }
+};
+
+/* ───────── 即時狀態 ───────── */
+function renderMarket(key, s) {
+  $(key + '-pct').textContent = s.percent + '%';
+  $(key + '-fill').style.width = s.percent + '%';
+  $(key + '-done').textContent = s.done + ' / ' + s.total;
+  $(key + '-ok').textContent = s.success;
+  $(key + '-fail').textContent = s.failed;
+  $(key + '-current').textContent = s.active && s.current ? '正在爬取 ' + s.current : '';
+  let t = '';
+  if (s.start_time) t = '開始 ' + s.start_time + (s.end_time ? ' · 結束 ' + s.end_time : '');
+  $(key + '-time').textContent = t;
+}
+
+function renderLiveFailed(stats) {
+  const parts = [];
+  for (const [key, name] of [['twse', '上市'], ['tpex', '上櫃']]) {
+    const f = stats[key].failed_stocks;
+    if (f && f.length) {
+      parts.push('<div class="failbox"><b>' + ICON('alert') + name + ' 本次失敗（' + f.length +
+                 ' 檔）</b><br><code>' + f.join(', ') + '</code></div>');
+    }
+  }
+  $('live-failed').innerHTML = parts.join('');
+}
+
+function renderTiles(d) {
+  const tw = d.stats.twse, tp = d.stats.tpex;
+  const ok = tw.success + tp.success;
+  const fail = tw.failed + tp.failed;
+  $('tile-ok').textContent = ok;
+  const tf = $('tile-fail');
+  tf.textContent = fail;
+  tf.className = 'v ' + (fail > 0 ? 'v-bad' : 'v-good');
+  $('tile-fail-hint').textContent =
+    (tw.total + tp.total) ? (fail > 0 ? '展開下方紀錄查看清單' : '目前無失敗') : '尚未執行';
+  $('tile-next').textContent = d.config.enabled ? (d.next_run || '--').slice(5) : '已停用';
+  $('tile-next-hint').textContent = d.config.enabled
+    ? (d.config.weekdays_only ? '週一至週五 ' : '每日 ') + d.config.time + ' 自動執行'
+    : '排程未啟用';
+  const names = {twse: '上市', tpex: '上櫃'};
+  $('tile-scope').textContent = d.config.markets.map(m => names[m]).join(' + ');
+  $('tile-limit').textContent = d.config.limit ? '每市場限 ' + d.config.limit + ' 檔' : '全部股票';
+}
+
+async function refreshStatus() {
+  try {
+    const d = await api('/api/status');
+    $('server-time').textContent = d.server_time;
+    $('next-run').textContent = d.config.enabled ? (d.next_run || '--') : '（排程已停用）';
+
+    // 爬蟲狀態心情列
+    const banner = $('mood-banner');
+    banner.style.display = 'flex';
+    const nextRunText = d.config.enabled && d.next_run ? '下次排程：' + d.next_run + '。' : '';
+    if (d.is_weekend && !d.running) {
+      // 假日：睡覺
+      $('mood-img').src = '/static/sleep_face.gif';
+      $('mood-text').textContent = '今天是週' + d.weekday_name + '，股市休市，不需要爬取喔！' + nextRunText;
+      banner.style.background = 'rgba(57,135,229,.10)';
+      banner.style.borderColor = 'rgba(57,135,229,.35)';
+    } else if (d.running) {
+      // 爬取中：幹勁十足
+      $('mood-img').src = '/static/work_face.gif';
+      $('mood-text').textContent = '幹勁十足！爬蟲全力運作中，資料一檔一檔抓回來！';
+      banner.style.background = 'rgba(12,163,12,.10)';
+      banner.style.borderColor = 'rgba(12,163,12,.35)';
+    } else {
+      // 平日待機：精神飽滿
+      $('mood-img').src = '/static/idle_face.gif';
+      $('mood-text').textContent = '精神飽滿待命中，隨時可以開工！' + nextRunText;
+      banner.style.background = 'rgba(57,135,229,.10)';
+      banner.style.borderColor = 'rgba(57,135,229,.35)';
+    }
+
+    const badge = $('status-badge');
+    if (d.running && d.stop_requested) {
+      badge.className = 'badge badge-stopping';
+      badge.innerHTML = ICON('stop') + '停止中…';
+    } else if (d.running) {
+      badge.className = 'badge badge-running';
+      badge.innerHTML = '<span class="dot"></span>爬取中（' + (d.trigger === 'schedule' ? '排程觸發' : '手動') + '）';
+    } else {
+      badge.className = 'badge badge-idle';
+      badge.innerHTML = ICON('clock') + '待命中';
+    }
+    $('btn-run').disabled = d.running;
+    $('btn-stop').disabled = !d.running || d.stop_requested;
+
+    renderMarket('twse', d.stats.twse);
+    renderMarket('tpex', d.stats.tpex);
+    renderLiveFailed(d.stats);
+    renderTiles(d);
+
+    // 每日排程／手動爬取結束時自動更新一次儲存狀態（平時不自動更新，可按手動更新鈕）
+    if (wasRunning && !d.running) loadHistory();
+    wasRunning = d.running;
+  } catch (e) { /* 連線失敗時安靜略過，下次輪詢再試 */ }
+}
+
+async function refreshLog() {
+  try {
+    const d = await api('/api/log/today?lines=40');
+    const box = $('logbox');
+    const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 30;
+    box.textContent = d.lines.length ? d.lines.join('\n') : '（今日尚無日誌）';
+    if (atBottom) box.scrollTop = box.scrollHeight;
+  } catch (e) {}
+}
+
+/* ───────── 30 天缺檔趨勢圖（資料來源：NAS 實際儲存掃描） ───────── */
+function renderChart(coverage) {
+  // 爬取中的當天缺檔數會隨進度變動，先不畫進圖表，跑完自動補上
+  const rows = coverage.filter(d => !d.no_data && !d.pending && !d.in_progress).slice().reverse();  // 由舊到新
+  if (!rows.length) { $('chart-empty').style.display = 'grid'; return; }
+  $('chart-empty').style.display = 'none';
+
+  const labels = rows.map(d => d.date.slice(4, 6) + '-' + d.date.slice(6));
+  const missing = (day, mkt) => (day.markets[mkt] ? day.markets[mkt].missing.length : 0);
+  const twse = rows.map(d => missing(d, 'TWSE'));
+  const tpex = rows.map(d => missing(d, 'TPEX'));
+
+  const css = getComputedStyle(document.documentElement);
+  const C = v => css.getPropertyValue(v).trim();
+
+  const cfg = {
+    type: 'bar',
+    data: {
+      labels: labels,
+      datasets: [
+        { label: '上市 TWSE', data: twse, backgroundColor: C('--twse'),
+          borderRadius: {topLeft: 4, topRight: 4}, borderSkipped: 'bottom',
+          maxBarThickness: 18, categoryPercentage: 0.72, barPercentage: 0.9 },
+        { label: '上櫃 TPEX', data: tpex, backgroundColor: C('--tpex'),
+          borderRadius: {topLeft: 4, topRight: 4}, borderSkipped: 'bottom',
+          maxBarThickness: 18, categoryPercentage: 0.72, barPercentage: 0.9 },
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: {
+        legend: {
+          position: 'top', align: 'end',
+          labels: { color: C('--ink-2'), boxWidth: 10, boxHeight: 10, borderRadius: 3,
+                    useBorderRadius: true, font: {size: 12} }
+        },
+        tooltip: {
+          backgroundColor: '#232322', titleColor: C('--ink'), bodyColor: C('--ink-2'),
+          borderColor: C('--border'), borderWidth: 1, padding: 10, displayColors: true,
+          callbacks: { label: ctx => ' ' + ctx.dataset.label + '：缺少 ' + ctx.parsed.y + ' 檔' }
+        }
+      },
+      scales: {
+        x: { grid: {display: false}, border: {color: C('--grid')},
+             ticks: {color: C('--muted'), font: {size: 11}, maxRotation: 0, autoSkip: true, maxTicksLimit: 10} },
+        y: { beginAtZero: true, grid: {color: C('--grid')}, border: {display: false},
+             ticks: {color: C('--muted'), font: {size: 11}, precision: 0} }
+      }
+    }
+  };
+
+  if (trendChart) { trendChart.data = cfg.data; trendChart.update(); }
+  else trendChart = new Chart($('trend-chart'), cfg);
+}
+
+/* ───────── 每日儲存狀態（資料來源：NAS 實際儲存掃描） ───────── */
+function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
+
+function fmtDate(d) { return d.slice(0, 4) + '-' + d.slice(4, 6) + '-' + d.slice(6); }
+
+const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
+function weekdayName(d) {
+  const dt = new Date(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6));
+  return '週' + WEEKDAYS[dt.getDay()];
+}
+
+function renderHistory(coverage, runsByDate) {
+  const body = $('history-body');
+  const days = coverage.filter(d => !d.no_data);
+  if (!days.length) {
+    body.innerHTML = '<tr><td colspan="5" class="empty">尚無資料（非交易日不列入）</td></tr>';
+    return;
+  }
+  let html = '';
+  days.forEach((day, i) => {
+    if (day.pending) {
+      html += `<tr>
+        <td></td><td><b>${fmtDate(day.date)}</b> <span style="color:var(--muted)">${weekdayName(day.date)}</span></td>
+        <td colspan="3" style="color:var(--muted)">正在掃描 NAS 檔案…</td>
+      </tr>`;
+      return;
+    }
+    const mkts = Object.keys(day.markets);
+    const expected = mkts.reduce((a, m) => a + day.markets[m].expected, 0);
+    const saved    = mkts.reduce((a, m) => a + day.markets[m].saved, 0);
+    const missing  = expected - saved;
+    const missCell = day.in_progress
+      ? '<span style="color:var(--warning)">' + ICON('clock') + ' 爬取中 · 尚缺 ' + missing + ' 檔</span>'
+      : missing > 0
+        ? '<span class="has-fail">' + ICON('alert') + missing + ' 檔</span>'
+        : '<span class="zero-fail">' + ICON('check') + '資料完整</span>';
+    html += `<tr class="day-row" data-i="${i}">
+      <td><span class="caret" id="caret-${i}">${ICON('chevron')}</span></td>
+      <td><b>${fmtDate(day.date)}</b> <span style="color:var(--muted)">${weekdayName(day.date)}</span></td>
+      <td>${expected}</td>
+      <td>${saved}</td>
+      <td>${missCell}</td>
+    </tr>`;
+
+    // 展開內容：各市場缺少清單（以磁碟為準）＋當日執行紀錄（參考用）
+    let detail = '';
+    mkts.forEach(m => {
+      const mk = day.markets[m];
+      const keyColor = m === 'TWSE' ? 'var(--twse)' : 'var(--tpex)';
+      detail += `<div class="run-mkt">
+        <span class="series-key" style="background:${keyColor};display:inline-block;vertical-align:-1px;margin-right:6px"></span>
+        <b>${m === 'TWSE' ? '上市 TWSE' : '上櫃 TPEX'}</b>：已儲存 ${mk.saved} / ${mk.expected}`;
+      if (mk.missing.length) {
+        detail += `<div class="failbox">缺少（${mk.missing.length} 檔）：<code>${mk.missing.map(esc).join(', ')}</code></div>`;
+      }
+      detail += '</div>';
+    });
+
+    const runs = runsByDate[fmtDate(day.date)] || [];
+    if (runs.length) {
+      detail += '<div class="run-meta" style="margin-top:12px;border-top:1px solid var(--grid);padding-top:8px">當日執行紀錄（參考）：</div>';
+      runs.forEach(run => {
+        const parts = (run.markets || []).map(mk =>
+          `${esc(mk.market)} 成功${mk.success}/失敗${mk.failed}（${esc(mk.duration)}）`);
+        detail += `<div class="run-meta">${esc(run.finished_at || '--')} ·
+          ${run.trigger === 'schedule' ? '排程' : run.trigger === 'manual' ? '手動' : '紀錄'} · ${parts.join(' · ')}
+          ${run.stopped_early ? ' · <span style="color:var(--warning)">提前停止</span>' : ''}</div>`;
+      });
+    }
+    detail += `<div style="margin-top:10px"><button class="btn" data-rescan="${day.date}" style="padding:5px 12px;font-size:12px">重新掃描此日</button></div>`;
+
+    html += `<tr class="day-detail" id="detail-${i}"><td></td><td colspan="4">${detail}</td></tr>`;
+  });
+  body.innerHTML = html;
+  body.querySelectorAll('.day-row').forEach(row => {
+    row.onclick = () => {
+      const i = row.dataset.i;
+      $('detail-' + i).classList.toggle('open');
+      $('caret-' + i).classList.toggle('open-caret');
+    };
+  });
+  body.querySelectorAll('[data-rescan]').forEach(btn => {
+    btn.onclick = async (e) => {
+      e.stopPropagation();
+      btn.disabled = true; btn.textContent = '掃描中…';
+      try { await api('/api/coverage/' + btn.dataset.rescan + '?refresh=1'); await loadHistory(); toast('已重新掃描'); }
+      catch (err) { toast('掃描失敗：' + err.message); btn.disabled = false; btn.textContent = '重新掃描此日'; }
+    };
+  });
+}
+
+let latestCovDate = null;
+
+async function loadHistory() {
+  try {
+    const [coverage, runs] = await Promise.all([
+      api('/api/coverage?days=30'),
+      api('/api/history?days=30'),
+    ]);
+    latestCovDate = coverage.length ? coverage[0].date : null;
+    const runsByDate = {};
+    runs.forEach(d => { runsByDate[d.date] = d.runs; });
+    renderHistory(coverage, runsByDate);
+    renderChart(coverage);
+    historyLoadedAt = Date.now();
+    // 還有日期在背景掃描時，稍後自動重新載入
+    if (coverage.some(d => d.pending)) setTimeout(loadHistory, 8000);
+  } catch (e) {}
+}
+
+$('btn-refresh-cov').onclick = async () => {
+  const btn = $('btn-refresh-cov');
+  btn.disabled = true;
+  btn.innerHTML = '<svg><use href="#i-refresh"/></svg>更新中…';
+  try {
+    // 強制重掃最近一個交易日的 NAS 檔案，其餘日期讀快取
+    if (latestCovDate) await api('/api/coverage/' + latestCovDate + '?refresh=1');
+    await loadHistory();
+    toast('儲存狀態已更新');
+  } catch (e) { toast('更新失敗：' + e.message); }
+  btn.disabled = false;
+  btn.innerHTML = '<svg><use href="#i-refresh"/></svg>手動更新';
+};
+
+/* ───────── 初始化 ───────── */
+(async () => {
+  try { fillConfig(await api('/api/config')); } catch (e) {}
+  await refreshStatus();
+  await refreshLog();
+  await loadHistory();
+  setInterval(refreshStatus, 2000);
+  setInterval(refreshLog, 5000);
+})();
+</script>
+</body>
+</html>
